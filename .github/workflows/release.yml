@@ -1,8 +1,9 @@
 name: Private Linux release
 
 on:
+  workflow_dispatch:
   push:
-    tags: ['v1.5.0']
+    tags: ['v[0-9]*.[0-9]*.[0-9]*']
 
 permissions:
   contents: write
@@ -17,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Verify version
-        run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+        run: echo "PACKAGE_TAG=v$(cat VERSION)" >> "$GITHUB_ENV"
       - name: Test existing runtime
         run: python3 -m unittest discover -s tests -v
       - name: Install manual build dependency
@@ -28,14 +29,19 @@ jobs:
         run: |
           /usr/bin/python3 guides/manuals/build_pdf.py
           packaging/build_deb.sh
-          test "$(dpkg-deb -f dist/myscoutee-client-admin_1.5.0_all.deb Version)" = "$(cat VERSION)"
-          test "$(dpkg-deb -f dist/myscoutee-client-admin_1.5.0_all.deb Architecture)" = all
-          dpkg-deb --contents dist/myscoutee-client-admin_1.5.0_all.deb
+          test "$(dpkg-deb -f "dist/myscoutee-client-admin_$(cat VERSION)_all.deb" Version)" = "$(cat VERSION)"
+          test "$(dpkg-deb -f "dist/myscoutee-client-admin_$(cat VERSION)_all.deb" Architecture)" = all
+          dpkg-deb --contents "dist/myscoutee-client-admin_$(cat VERSION)_all.deb"
       - name: Publish installer and private documentation
+        if: github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name == env.PACKAGE_TAG
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cp guides/manuals/admin-client-api.pdf dist/
           (cd dist && sha256sum *.deb admin-client-api.pdf) > dist/SHA256SUMS
+          notes=(--notes "Debian installer, API manual and SHA-256 checksums for MyScoutee Admin $PACKAGE_TAG.")
+          if [[ -s "guides/releases/$PACKAGE_TAG.md" ]]; then
+            notes=(--notes-file "guides/releases/$PACKAGE_TAG.md")
+          fi
           gh release create "$GITHUB_REF_NAME" dist/*.deb dist/admin-client-api.pdf dist/SHA256SUMS \
-            --title "MyScoutee Admin $(cat VERSION)" --notes-file guides/releases/v1.5.0.md --verify-tag
+            --title "MyScoutee Admin $(cat VERSION)" "${notes[@]}" --verify-tag
